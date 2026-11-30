@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>نموذج تجريبي - بيجر الطلبات</title>
+  <style>
+    body {
+      font-family: Tahoma, Arial, sans-serif;
+      background: #f4f6f8;
+      margin: 0;
+      padding: 20px;
+      color: #1f2937;
+    }
+    .container {
+      max-width: 960px;
+      margin: auto;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 750px) {
+      .container {
+        grid-template-columns: 1fr;
+      }
+    }
+    .card {
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+    }
+    h2 {
+      margin-top: 0;
+      font-size: 18px;
+    }
+    input, button {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid #d1d5db;
+      font-size: 15px;
+    }
+    button {
+      background: #111827;
+      color: #ffffff;
+      border: none;
+      cursor: pointer;
+    }
+    button:hover {
+      opacity: 0.92;
+    }
+    button.ready-btn {
+      background: #16a34a;
+      padding: 7px 12px;
+      font-size: 13px;
+    }
+    button.del-btn {
+      background: #ef4444;
+      padding: 7px 10px;
+      font-size: 13px;
+    }
+    .order-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      margin-top: 10px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: bold;
+    }
+    .prep {
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .ready {
+      background: #dcfce7;
+      color: #166534;
+    }
+    .customer-box {
+      text-align: center;
+      padding: 20px;
+      border-radius: 12px;
+      margin-top: 12px;
+      background: #f9fafb;
+      border: 2px dashed #d1d5db;
+    }
+    .customer-box.is-ready {
+      background: #dcfce7;
+      border-color: #16a34a;
+      border-style: solid;
+    }
+    .big-status {
+      font-size: 22px;
+      font-weight: bold;
+      margin: 10px 0;
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .muted {
+      color: #6b7280;
+      font-size: 13px;
+      margin-top: 8px;
+    }
+    .actions {
+      display: flex;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- قسم الكاشير -->
+    <div class="card">
+      <h2>الكاشير - إدارة الطلبات</h2>
+      <div class="row">
+        <input id="newOrderNumber" type="text" placeholder="رقم الطلب (مثال: 105)" />
+        <button onclick="addOrder()">إضافة طلب</button>
+      </div>
+      <div id="cashierOrders"></div>
+      <p class="muted">المزامنة الحية نشطة مع قاعدة البيانات.</p>
+    </div>
+
+    <!-- قسم الزبون -->
+    <div class="card">
+      <h2>الزبون - متابعة حالة الطلب</h2>
+      <div class="row">
+        <input id="trackOrderNumber" type="text" placeholder="أدخل رقم طلبك (مثال: 105)" />
+        <button onclick="trackOrder()">متابعة</button>
+        <button type="button" onclick="enableSound()" style="background:#2563eb;">تفعيل الصوت</button>
+      </div>
+      <div id="customerStatusBox" class="customer-box">
+        <div class="big-status">أدخل رقم طلبك لمتابعته</div>
+        <div class="muted">ستتحدث الحالة تلقائياً فور جاهزية طلبك</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DB_URL = "https://mad-e8e8d-default-rtdb.firebaseio.com/orders";
+    let latestOrders = {};
+    let trackedOrderId = "";
+    let lastNotifiedReady = false;
+    let audioCtx = null;
+
+    function enableSound() {
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume();
+        }
+        playBeep();
+      } catch (e) {
+        console.log("Audio error:", e);
+      }
+    }
+
+    function playBeep() {
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+      gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.35);
+    }
+
+    async function addOrder() {
+      const input = document.getElementById("newOrderNumber");
+      const orderNum = input.value.trim();
+      if (!orderNum) return;
+
+      const safeKey = encodeURIComponent(orderNum);
+      await fetch(`${DB_URL}/${safeKey}.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          number: orderNum,
+          status: "preparing",
+          updatedAt: Date.now()
+        })
+      });
+
+      input.value = "";
+      await fetchOrders();
+    }
+
+    async function markReady(safeKey) {
+      await fetch(`${DB_URL}/${safeKey}.json`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "ready",
+          updatedAt: Date.now()
+        })
+      });
+      await fetchOrders();
+    }
+
+    async function deleteOrder(safeKey) {
+      await fetch(`${DB_URL}/${safeKey}.json`, {
+        method: "DELETE"
+      });
+      await fetchOrders();
+    }
+
+    function trackOrder() {
+      const val = document.getElementById("trackOrderNumber").value.trim();
+      if (!val) return;
+      trackedOrderId = val;
+      lastNotifiedReady = false;
+      renderCustomerStatus();
+    }
+
+    function renderCashierOrders() {
+      const container = document.getElementById("cashierOrders");
+      const entries = Object.entries(latestOrders || {});
+      if (entries.length === 0) {
+        container.innerHTML = `<p class="muted">لا توجد طلبات حالياً.</p>`;
+        return;
+      }
+
+      entries.sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0));
+
+      container.innerHTML = entries.map(([key, order]) => {
+        const isReady = order.status === "ready";
+        const badgeClass = isReady ? "badge ready" : "badge prep";
+        const badgeText = isReady ? "جاهز للاستلام" : "قيد التحضير";
+        const readyBtn = !isReady
+          ? `<button class="ready-btn" onclick="markReady('${key}')">جاهز</button>`
+          : "";
+        return `
+          <div class="order-item">
+            <div>
+              <strong>طلب #${escapeHtml(order.number || key)}</strong>
+              <span class="${badgeClass}">${badgeText}</span>
+            </div>
+            <div class="actions">
+              ${readyBtn}
+              <button class="del-btn" onclick="deleteOrder('${key}')">حذف</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderCustomerStatus() {
+      const box = document.getElementById("customerStatusBox");
+      if (!trackedOrderId) return;
+
+      const found = Object.values(latestOrders || {}).find(
+        (o) => String(o.number) === String(trackedOrderId)
+      );
+
+      if (!found) {
+        box.className = "customer-box";
+        box.innerHTML = `
+          <div class="big-status">الطلب #${escapeHtml(trackedOrderId)}</div>
+          <div class="muted">لم يتم العثور على الطلب بعد أو تم إنهاؤه</div>
+        `;
+        lastNotifiedReady = false;
+        return;
+      }
+
+      if (found.status === "ready") {
+        box.className = "customer-box is-ready";
+        box.innerHTML = `
+          <div class="big-status">طلبك #${escapeHtml(found.number)} جاهز!</div>
+          <div>يرجى التوجه للاستلام من الكاشير</div>
+        `;
+        if (!lastNotifiedReady) {
+          lastNotifiedReady = true;
+          playBeep();
+        }
+      } else {
+        box.className = "customer-box";
+        box.innerHTML = `
+          <div class="big-status">طلبك #${escapeHtml(found.number)} قيد التحضير</div>
+          <div class="muted">نعمل على تجهيز طلبك الآن...</div>
+        `;
+        lastNotifiedReady = false;
+      }
+    }
+
+    function escapeHtml(text) {
+      return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function fetchOrders() {
+      try {
+        const res = await fetch(`${DB_URL}.json?t=${Date.now()}`);
+        const data = await res.json();
+        latestOrders = data || {};
+        renderCashierOrders();
+        renderCustomerStatus();
+      } catch (err) {
+        console.error("Error fetching orders:", err);
+      }
+    }
+
+    fetchOrders();
+    setInterval(fetchOrders, 2500);
+  </script>
+</body>
+</html>
